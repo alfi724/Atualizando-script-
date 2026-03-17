@@ -1,0 +1,1779 @@
+if not gg then
+    print("Execute este arquivo pelo GameGuardian.")
+    os.exit()
+end
+-- =========================
+-- 🧩 Função utilitária
+-- =========================
+local function clamp(v, a, b)
+    if v < a then return a end
+    if v > b then return b end
+    return v
+end
+-- =========================
+-- 🩸 Funções Vida e Colete
+-- =========================
+local BASE_ADDRESS = nil -- será definido automaticamente
+function setHealth(value)
+    if not BASE_ADDRESS then gg.toast("🚫 Falha!") return end
+    gg.setValues({{address = BASE_ADDRESS, flags = gg.TYPE_FLOAT, value = tostring(value)}})
+    gg.toast("❤️ VIDA setada para " .. value)
+end
+function setArmor(value)
+    if not BASE_ADDRESS then gg.toast("🚫 Falha!") return end
+    gg.setValues({{address = BASE_ADDRESS + 8, flags = gg.TYPE_FLOAT, value = tostring(value)}})
+    gg.toast("🛡️ COLETE setado para " .. value)
+end
+-- =========================
+-- 🧠 Menus de Saúde
+-- =========================
+function healthMenu()
+    local choice = gg.choice({"𝟵𝟵𝟵𝟵𝟵 𝗩𝗜𝗗𝗔","𝟭𝟬𝟬 𝗩𝗜𝗗𝗔"}, nil, "❤️ 𝗠𝗘𝗡𝗨 𝗩𝗜𝗗𝗔")
+    if not choice then return end
+    if choice == 1 then setHealth(99999.0)
+    elseif choice == 2 then setHealth(100.0) end
+end
+function armorMenu()
+    local choice = gg.choice({"𝟭𝟬𝟬 𝗖𝗢𝗟𝗘𝗧𝗘","𝟬 𝗖𝗢𝗟𝗘𝗧𝗘"}, nil, "🛡️ 𝗠𝗘𝗡𝗨 𝗖𝗢𝗟𝗘𝗧𝗘")
+    if not choice then return end
+    if choice == 1 then setArmor(100.0)
+    elseif choice == 2 then setArmor(0.0) end
+end
+function menuPlayers()
+    while true do
+        local choice = gg.choice({"❤️ 𝗠𝗘𝗡𝗨 𝗩𝗜𝗗𝗔","🛡️ 𝗠𝗘𝗡𝗨 𝗖𝗢𝗟𝗘𝗧𝗘","⬅️ 𝗩𝗼𝗹𝘁𝗮𝗿"}, nil, "👩🏿‍🦲 𝗠𝗘𝗡𝗨 𝗣𝗟𝗔𝗬𝗘𝗥𝗦")
+        if not choice or choice == 3 then return end
+        if choice == 1 then healthMenu()
+        elseif choice == 2 then armorMenu() end
+    end
+end
+--========================================================--
+---- 🔰 BRANDÃO MODZ 🔰-- 📦 Menu Completo de Armamentos (Fogo / Brancas / Explosivos)
+--========================================================--
+local ENABLED = "✔️ "
+local DISABLED = "❌ "
+
+-- BASE_ADDRESS é definido em init()
+-- local BASE_ADDRESS = nil -- Já definido globalmente
+
+-- ===== Função toggleWeapon (não puxa a arma; congela o ID atual e a munição) =====
+local function toggleWeapon(name, id, ammo_set_value, slots, offset, state)
+    if not BASE_ADDRESS then
+        gg.toast("❌ BASE_ADDRESS indefinida!")
+        return DISABLED
+    end
+
+    -- Se já está ativado -> desativa (descongela e remove da lista)
+    if state == ENABLED then
+        -- percorre lista e remove itens com nome correspondente, além de descongelar
+        local items = gg.getListItems()
+        if items and #items > 0 then
+            for _, it in ipairs(items) do
+                if it.name == (name .. " ID") or it.name == (name .. " MUNIÇÃO") or it.name == (name .. " SLOT") then
+                    -- tenta descongelar o endereço do item (se tiver)
+                    pcall(function()
+                        if it.address then gg.freezeAddress(it.address, false) end
+                    end)
+                    pcall(gg.removeListItems, {it})
+                end
+            end
+        end
+        gg.toast("❌ " .. name .. " removida/descongelada!")
+        return DISABLED
+
+    else
+        -- Ativar: vamos LER o ID atual da arma (não escrevemos), congelá-lo,
+        -- depois setar a munição para ammo_set_value e congelar também.
+        local success, err = pcall(function()
+            local addr_id = BASE_ADDRESS + offset
+            local addr_ammo = BASE_ADDRESS + offset + 8
+            local addr_slot = BASE_ADDRESS + offset + 12
+
+            -- lê o ID atual (DWORD) — se não der certo, tentaremos como SHORT
+            local cur_id_val = nil
+            local vals = gg.getValues({{address = addr_id, flags = gg.TYPE_DWORD}})
+            if vals and vals[1] and vals[1].value ~= nil then
+                cur_id_val = vals[1].value
+            else
+                -- fallback para short
+                vals = gg.getValues({{address = addr_id, flags = gg.TYPE_SHORT}})
+                if vals and vals[1] and vals[1].value ~= nil then
+                    cur_id_val = vals[1].value
+                end
+            end
+
+            -- Se não encontrou o ID, usa o 'id' passado como fallback (mas não irá forçar troca)
+            if not cur_id_val then cur_id_val = id end
+
+            -- Agora adiciona os itens na lista e congela:
+            -- 1) Congela ID atual (não alteramos o valor, apenas garantimos que fique o que está)
+            local items_to_add = {}
+
+            if cur_id_val then
+                table.insert(items_to_add, {
+                    address = addr_id,
+                    flags = gg.TYPE_DWORD,
+                    value = tostring(cur_id_val),
+                    name = name .. " ID",
+                    freeze = true,
+                    freezetype = gg.FREEZE_NORMAL
+                })
+            end
+
+            -- 2) Setar munição desejada e congelar
+            table.insert(items_to_add, {
+                address = addr_ammo,
+                flags = gg.TYPE_DWORD,
+                value = tostring(ammo_set_value),
+                name = name .. " MUNIÇÃO",
+                freeze = true,
+                freezetype = gg.FREEZE_NORMAL
+            })
+
+            -- 3) Slot (apenas adicionar se existir memória nesse local)
+            -- lemos o valor do slot atual e adicionamos congelado (não alteramos)
+            local slot_val = nil
+            local sv = gg.getValues({{address = addr_slot, flags = gg.TYPE_DWORD}})
+            if sv and sv[1] and sv[1].value ~= nil then slot_val = sv[1].value end
+            if slot_val then
+                table.insert(items_to_add, {
+                    address = addr_slot,
+                    flags = gg.TYPE_DWORD,
+                    value = tostring(slot_val),
+                    name = name .. " SLOT",
+                    freeze = true,
+                    freezetype = gg.FREEZE_NORMAL
+                })
+            end
+
+            -- adiciona tudo à lista (com freeze)
+            gg.addListItems(items_to_add)
+            -- por segurança, também grava os valores explicitamente para o caso de tipos diferentes
+            for _, it in ipairs(items_to_add) do
+                pcall(function() gg.setValues({{address = it.address, flags = it.flags, value = it.value}}) end)
+                pcall(function() gg.freezeAddress(it.address, true) end)
+            end
+        end)
+
+        if not success then
+            gg.toast("❌ Erro ao aplicar " .. name .. " — " .. tostring(err))
+            return DISABLED
+        end
+
+        gg.toast("✅ " .. name .. " congelada (ID e munição).")
+        return ENABLED
+    end
+end
+-- ===== Armas de Fogo =====
+local firearms = {
+    pistola = DISABLED,
+    pistola_silenciada = DISABLED,
+    desert_eagle = DISABLED,
+    shotgun = DISABLED,
+    mine_doze = DISABLED,
+    shotgun_v2 = DISABLED,
+    miniuzi = DISABLED,
+    mp5 = DISABLED,
+    m4 = DISABLED,
+    uzi = DISABLED,
+    sniper = DISABLED,
+    minigun = DISABLED
+}
+local function menuFirearms()
+    local choice = gg.choice({
+        firearms.pistola .. "🔫 Pistola",
+        firearms.pistola_silenciada .. "🔫 Pistola Silenciada",
+        firearms.desert_eagle .. "🔫 Desert Eagle",
+        firearms.shotgun .. "💥 Shotgun",
+        firearms.mine_doze .. "💣 Mine Doze",
+        firearms.shotgun_v2 .. "💥 Shotgun V2",
+        firearms.miniuzi .. "🔫 Miniuzi",
+        firearms.mp5 .. "🔻 MP5",
+        firearms.m4 .. "🪖 M4",
+        firearms.uzi .. "🔫 Uzi",
+        firearms.sniper .. "🎯 Sniper",
+        firearms.minigun .. "🧨 Minigun",
+        "⬅️ Voltar"
+    }, nil, "🎯 ARMAS DE FOGO - BRANDÃO MODZ")
+    if not choice then return end
+    if choice == 1 then firearms.pistola = toggleWeapon("Pistola", 22, 99999, 90, 196, firearms.pistola)
+    elseif choice == 2 then firearms.pistola_silenciada = toggleWeapon("Pistola Silenciada", 23, 99999, 99999, 196, firearms.pistola_silenciada)
+    elseif choice == 3 then firearms.desert_eagle = toggleWeapon("Desert Eagle", 24, 99999, 90, 196, firearms.desert_eagle)
+    elseif choice == 4 then firearms.shotgun = toggleWeapon("Shotgun", 25, 99999, 99999, 196, firearms.shotgun)
+    elseif choice == 5 then firearms.mine_doze = toggleWeapon("Mine Doze", 26, 99999, 90, 196, firearms.mine_doze)
+    elseif choice == 6 then firearms.shotgun_v2 = toggleWeapon("Shotgun V2", 27, 1, 99999, 196, firearms.shotgun_v2)
+    elseif choice == 7 then firearms.miniuzi = toggleWeapon("Miniuzi", 28, 99999, 90, 196, firearms.miniuzi)
+    elseif choice == 8 then firearms.mp5 = toggleWeapon("MP5", 30, 99999, 9999999, 196, firearms.mp5)
+    elseif choice == 9 then firearms.m4 = toggleWeapon("M4", 31, 99999, 90, 196, firearms.m4)
+    elseif choice == 10 then firearms.uzi = toggleWeapon("Uzi", 31, 99999, 90, 196, firearms.uzi)
+    elseif choice == 11 then firearms.sniper = toggleWeapon("Sniper", 32, 99999, 90, 196, firearms.sniper)
+    elseif choice == 12 then firearms.minigun = toggleWeapon("Minigun", 38, 99999, 90, 196, firearms.minigun)
+    elseif choice == 13 then return end
+end
+-- ===== Armas Brancas =====
+local melee = {
+    soco = DISABLED, golf = DISABLED, cacetete = DISABLED, faca = DISABLED,
+    bastao = DISABLED, pa = DISABLED, katana = DISABLED, motosserra = DISABLED,
+    flores = DISABLED, martelo = DISABLED
+}
+local function menuMelee()
+    local choice = gg.choice({
+        melee.soco .. "👊 Soco Inglês", melee.golf .. "🏌️ Taco de Golf",
+        melee.cacetete .. "🚨 Cacetete", melee.faca .. "🔪 Faca",
+        melee.bastao .. "🏏 Bastão", melee.pa .. "⛏️ Pá",
+        melee.katana .. "⚔️ Katana", melee.motosserra .. "🪚 Motosserra",
+        melee.flores .. "🌸 Flores", melee.martelo .. "🔨 Martelo",
+        "⬅️ Voltar"
+    }, nil, "🟩 ARMAS BRANCAS - BRANDÃO MODZ")
+    if not choice then return end
+    if choice == 1 then melee.soco = toggleWeapon("Soco Inglês", 2, 99999, 90, 196, melee.soco)
+    elseif choice == 2 then melee.golf = toggleWeapon("Taco de Golf", 3, 99999, 90, 196, melee.golf)
+    elseif choice == 3 then melee.cacetete = toggleWeapon("Cacetete", 4, 99999, 90, 196, melee.cacetete)
+    elseif choice == 4 then melee.faca = toggleWeapon("Faca", 5, 99999, 90, 196, melee.faca)
+    elseif choice == 5 then melee.bastao = toggleWeapon("Bastão", 6, 99999, 90, 196, melee.bastao)
+    elseif choice == 6 then melee.pa = toggleWeapon("Pá", 8, 99999, 90, 196, melee.pa)
+    elseif choice == 7 then melee.katana = toggleWeapon("Katana", 9, 99999, 90, 196, melee.katana)
+    elseif choice == 8 then melee.motosserra = toggleWeapon("Motosserra", 14, 99999, 90, 196, melee.motosserra)
+    elseif choice == 9 then melee.flores = toggleWeapon("Flores", 15, 99999, 90, 196, melee.flores)
+    elseif choice == 10 then melee.martelo = toggleWeapon("Martelo", 1, 99999, 90, 196, melee.martelo)
+    elseif choice == 11 then return end
+end
+-- ===== Explosivos =====
+local explosives = {
+    grenade = DISABLED, grenade2 = DISABLED, molotov = DISABLED, bazuca = DISABLED,
+    bazuca_v2 = DISABLED, lanzachamas = DISABLED, bomba_relogio = DISABLED, extintor = DISABLED
+}
+local function menuExplosives()
+    local choice = gg.choice({
+        explosives.grenade .. "💣 Granada (arma16)",
+        explosives.grenade2 .. "💥 (arma18)",
+        explosives.molotov .. "🔥 Molotov (arma35)",
+        explosives.bazuca .. "🚀 Bazuca (arma36)",
+        explosives.bazuca_v2 .. "🚀 Bazuca V2 (arma37)",
+        explosives.lanzachamas .. "🔥 Lança-chamas (arma38)",
+        explosives.bomba_relogio .. "⏰ Bomba Relógio (arma42)",
+        explosives.extintor .. "🧯 Extintor",
+        "⬅️ Voltar"
+    }, nil, "💥 EXPLOSIVOS - BRANDÃO MODZ")
+    if not choice then return end
+    if choice == 1 then explosives.grenade = toggleWeapon("Granada", 16, 99999, 90, 196, explosives.grenade)
+    elseif choice == 2 then explosives.grenade2 = toggleWeapon("Granada2", 18, 99999, 90, 196, explosives.grenade2)
+    elseif choice == 3 then explosives.molotov = toggleWeapon("Molotov", 35, 99999, 90, 196, explosives.molotov)
+    elseif choice == 4 then explosives.bazuca = toggleWeapon("Bazuca", 36, 99999, 90, 196, explosives.bazuca)
+    elseif choice == 5 then explosives.bazuca_v2 = toggleWeapon("Bazuca V2", 37, 99999, 90, 196, explosives.bazuca_v2)
+    elseif choice == 6 then explosives.lanzachamas = toggleWeapon("Lançachamas", 38, 99999, 90, 196, explosives.lanzachamas)
+    elseif choice == 7 then explosives.bomba_relogio = toggleWeapon("BombaRelogio", 42, 99999, 90, 196, explosives.bomba_relogio)
+    elseif choice == 8 then explosives.extintor = toggleWeapon("Extintor", 43, 99999, 90, 196, explosives.extintor)
+    elseif choice == 9 then return end
+end
+-- ===== Menu Principal Armas (Submenu) =====
+local function menuArmas()
+    while true do
+        local choice = gg.choice({
+            "🔫 Armas de Fogo",
+            "⚔️ Armas Brancas",
+            "💥 Explosivos",
+            "⬅️ Voltar"
+        }, nil, "📦 BRANDÃO MODZ - ARMAS")
+        if not choice then return end
+        if choice == 1 then menuFirearms()
+        elseif choice == 2 then menuMelee()
+        elseif choice == 3 then menuExplosives()
+        elseif choice == 4 then return end
+    end
+end
+
+-- =========================
+-- 🚗 MENU VEÍCULO (completo)
+-- =========================
+local destruirAtivo = false
+function latariaInfinita()
+    gg.clearResults(1)
+    gg.setRanges(
+      gg.REGION_ANONYMOUS | gg.REGION_C_ALLOC | gg.REGION_C_HEAP | gg.REGION_C_DATA | gg.REGION_C_BSS | 
+      gg.REGION_PPSSPP | gg.REGION_BAD | gg.REGION_JAVA_HEAP | gg.REGION_STACK | gg.REGION_OTHER | 
+      gg.REGION_CODE_APP | gg.REGION_CODE_SYS
+    )
+    gg.searchNumber(281470816225350, gg.TYPE_QWORD)
+    local results = gg.getResults(250000)
+    local Final, idx = {}, 1
+    for _,v in ipairs(results) do
+        local off1={address=v.address-4,flags=gg.TYPE_QWORD}
+        local off2={address=v.address-16,flags=gg.TYPE_QWORD}
+        local val1=gg.getValues({off1})[1]
+        local val2=gg.getValues({off2})[1]
+        if val1.value==577595748951000040 and val2.value==281470682005506 then
+            Final[idx]={address=off1.address+356, flags=gg.TYPE_FLOAT, value=1000.0, freeze=true}
+            idx=idx+1
+        end
+    end
+    if #Final>0 then gg.addListItems(Final) end
+    gg.toast("🔨 Lataria 100%!")
+end
+function destruirVeiculosLoop()
+    if destruirAtivo then gg.toast("⚠️ Já está ativado!") return end
+    destruirAtivo=true
+    gg.toast("💥 destruição ativada!")
+    while destruirAtivo and not gg.isVisible(true) do
+        gg.clearResults()
+        gg.setRanges(gg.REGION_C_ALLOC | gg.REGION_ANONYMOUS | gg.REGION_JAVA_HEAP | gg.REGION_C_BSS | gg.REGION_PPSSPP)
+        gg.searchNumber(281470816225350, gg.TYPE_QWORD)
+        local results = gg.getResults(250000)
+        local Final, idx = {}, 1
+        for _,v in ipairs(results) do
+            local off1={address=v.address-4,flags=gg.TYPE_QWORD}
+            local off2={address=v.address-16,flags=gg.TYPE_QWORD}
+            local val1=gg.getValues({off1})[1]
+            local val2=gg.getValues({off2})[1]
+            if val1.value==577595748951000040 and val2.value==281470682005506 then
+                Final[idx]={address=off1.address+356,flags=gg.TYPE_DWORD,value=0.0,freeze=true}
+                idx=idx+1
+            end
+        end
+        if #Final>0 then gg.addListItems(Final) end
+        gg.sleep(1000)
+    end
+    gg.toast(".")
+end
+function gasolinaInfinita()
+    gg.clearResults()
+    gg.setRanges(gg.REGION_C_ALLOC | gg.REGION_ANONYMOUS | gg.REGION_JAVA_HEAP | gg.REGION_C_BSS | gg.REGION_PPSSPP)
+    gg.searchNumber(7597116617645883392, gg.TYPE_QWORD)
+    local HackersHouse = gg.getResults(250000)
+    local Offsets={FirstOffset={},SecondOffset={},FinalResults={}}
+    local OffsetsIndex=1
+    for index,value in ipairs(HackersHouse) do
+        Offsets.FirstOffset[OffsetsIndex]={address=HackersHouse[index].address+8,flags=gg.TYPE_QWORD}
+        Offsets.SecondOffset[OffsetsIndex]={address=HackersHouse[index].address+4,flags=gg.TYPE_QWORD}
+        OffsetsIndex=OffsetsIndex+1
+    end
+    Offsets.FirstOffset = gg.getValues(Offsets.FirstOffset)
+    Offsets.SecondOffset = gg.getValues(Offsets.SecondOffset)
+    OffsetsIndex=1
+    for i,v in ipairs(Offsets.FirstOffset) do
+        if v.value==7310027656003546979 and Offsets.SecondOffset[i].value==5070894178203754832 then
+            Offsets.FinalResults[OffsetsIndex]=v
+            OffsetsIndex=OffsetsIndex+1
+        end
+    end
+    for i,v in ipairs(Offsets.FinalResults) do
+        v.address=v.address+24
+        v.flags=gg.TYPE_FLOAT
+        v.value=100
+        v.freeze=true
+    end
+    if #Offsets.FinalResults>0 then gg.setValues(Offsets.FinalResults) end
+    gg.toast("⛽ Gasolina infinita ativada!")
+end
+function trollCarro()
+    gg.clearResults()
+    gg.setRanges(gg.REGION_C_ALLOC | gg.REGION_ANONYMOUS | gg.REGION_JAVA_HEAP | gg.REGION_C_BSS | gg.REGION_PPSSPP)
+    gg.searchNumber(4541469089509748747, gg.TYPE_QWORD)
+    local HackersHouse = gg.getResults(250000)
+    local Offsets={FirstOffset={},SecondOffset={},FinalResults={}}
+    local OffsetsIndex=1
+    for index,value in ipairs(HackersHouse) do
+        -- ATENÇÃO: Corrigindo o erro aqui, 'v' não estava definido, deveria ser HackersHouse[index] ou 'value'
+        -- Usei 'value' que é o valor da iteração, mas mantive o padrão anterior (que é menos legível)
+        Offsets.FirstOffset[OffsetsIndex]={address=value.address-4,flags=gg.TYPE_QWORD}
+        Offsets.SecondOffset[OffsetsIndex]={address=value.address-12,flags=gg.TYPE_QWORD}
+        OffsetsIndex=OffsetsIndex+1
+    end
+    Offsets.FirstOffset = gg.getValues(Offsets.FirstOffset)
+    Offsets.SecondOffset = gg.getValues(Offsets.SecondOffset)
+    OffsetsIndex=1
+    for i,v in ipairs(Offsets.FirstOffset) do
+        if v.value==4514067026376916992 and Offsets.SecondOffset[i].value==4546669835350024650 then
+            Offsets.FinalResults[OffsetsIndex]=v
+            OffsetsIndex=OffsetsIndex+1
+        end
+    end
+    for i,v in ipairs(Offsets.FinalResults) do
+        v.address=v.address-300
+        v.flags=gg.TYPE_FLOAT
+        v.value=65000
+    end
+    if #Offsets.FinalResults>0 then gg.setValues(Offsets.FinalResults) end
+    gg.toast("🚗💥 Troll Carro ativado!")
+end
+-- ======= NOVA FUNÇÃO: LIGAR VEÍCULO =======
+function ligarVeiculo()
+    gg.clearResults()
+    gg.setRanges(4)
+    gg.searchNumber(72057594021150720, gg.TYPE_QWORD)
+    local resultados = gg.getResults(250000)
+    local FirstOffset, SecondOffset, FinalResults = {}, {}, {}
+    local idx = 1
+    for i, v in ipairs(resultados) do
+        FirstOffset[idx] = { address = v.address + 160, flags = gg.TYPE_QWORD }
+        SecondOffset[idx] = { address = v.address + 8, flags = gg.TYPE_QWORD }
+        idx = idx + 1
+    end
+    FirstOffset = gg.getValues(FirstOffset)
+    SecondOffset = gg.getValues(SecondOffset)
+    local finalIdx = 1
+    for i = 1, #FirstOffset do
+        if FirstOffset[i].value == -4294967297 and SecondOffset[i].value == 16777215 then
+            FinalResults[finalIdx] = {
+                address = FirstOffset[i].address + 8,
+                flags = gg.TYPE_BYTE,
+                value = 1
+            }
+            finalIdx = finalIdx + 1
+        end
+    end
+
+    if #FinalResults == 0 then gg.alert("❌ Veículo não encontrado!") gg.clearResults() return end
+
+    -- Ajuste: escrevemos 1 (BYTE) em um offset próximo para "ligar" o veículo.
+    -- Observação: offset escolhido é -292 (pode exigir ajuste conforme versão do jogo).
+    for i,v in ipairs(FinalResults) do
+        v.address = v.address - 292
+        v.flags = gg.TYPE_BYTE
+        v.value = 1
+    end
+
+    gg.setValues(FinalResults)
+    gg.clearResults()
+    gg.toast("🔑 Veículo ligado!")
+end
+function menuVeiculo()
+    while true do
+        local choice=gg.choice({
+            "🔑 𝙇𝙄𝙂𝘼𝙍 𝙑𝙀𝙄́𝘾𝙐𝙇𝙊", 
+            "🧱 𝙇𝘼𝙏𝘼𝙍𝙄𝘼 𝙄𝙉𝙁𝙄𝙉𝙄𝙏𝘼", 
+            "💥 𝘿𝙀𝙎𝙏𝙍𝙐𝙄𝙍 𝙑𝙀𝙄́𝘾𝙐𝙇𝙊𝙎", 
+            "⛽ 𝙂𝘼𝙎𝙊𝙇𝙄𝙉𝘼 𝙄𝙉𝙁𝙄𝙉𝙄𝙏𝘼", 
+            "🎭 𝙏𝙍𝙊𝙇𝙇 𝘾𝘼𝙍𝙍𝙊", 
+            "⬅️ 𝙑𝙤𝙡𝙩𝙖𝙧"
+        },nil,"🚗 𝗠𝗘𝗡𝗨 𝗩𝗘𝗜́𝗖𝗨𝗟𝗢")
+        if not choice or choice==6 then return end
+        if choice==1 then ligarVeiculo()
+        elseif choice==2 then latariaInfinita()
+        elseif choice==3 then destruirVeiculosLoop()
+        elseif choice==4 then gasolinaInfinita()
+        elseif choice==5 then trollCarro() end
+    end -- Correção: O loop 'while true' precisava do 'end'
+end
+
+-- =========================
+-- BOTÃO MINIMIZAR SCRIPT
+-- =========================
+local function minimizarScript()
+    gg.setVisible(false)
+    gg.toast("🔽 Script minimizado. Toque no GG para abrir novamente.")
+end
+
+-- =========================================================================================================================
+-- 🤖 CÓDIGO DO BOT FARM
+-- =========================================================================================================================
+
+-- ===============================================
+-- ⚙️ CONFIGURAÇÕES
+-- ===============================================
+local TEMPO_ESPERA_FIM_IDA = 25 -- Tempo de congelamento em segundos no final da ROTA IDA (Farm)
+local TEMPO_ESPERA_FIM_VOLTA = 0    -- Tempo de congelamento em segundos no final da ROTA VOLTA
+local VELOCIDADE_FARM = 0.5         -- Velocidade em segundos por passo de coordenada (PADRÃO INICIAL)
+local TEMPO_MAXIMO_FARM_SEGUNDOS = 0 
+local ENDERECO_X = nil
+local ENDERECO_Y = nil
+local ENDERECO_Z = nil
+-- NOVO: Intervalo de repetição do congelamento em milissegundos para TRAVAMENTO FORÇADO
+local INTERVALO_CONGELAMENTO_MS = 50 -- 50ms (reescreve 20 vezes por segundo)
+-- ===============================================
+-- 🛡️ CONFIGURAÇÃO DE LICENÇA (TRAVAMENTO POR DISPOSITIVO E TEMPO)
+-- ⚠️ IMPORTANTE: PREENCHA AS VARIÁVEIS ABAIXO 
+-- ===============================================
+-- ⚠️ PASSO 1: SUBSTITUA ESTE VALOR PELO ID REAL DO CLIENTE.
+local ID_DISPOSITIVO_LICENCIADO = "A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6" -- ID do Cliente (MUDE AQUI!)
+-- ⚠️ PASSO 2: DEFINA A DATA DE EXPIRAÇÃO DA LICENÇA NO FORMATO: "AAAA-MM-DD"
+local DATA_VALIDADE_EXPIRACAO = "2026-12-31" -- Ex: 31 de Dezembro de 2026 (MUDE AQUI!)
+-- ⚠️ PASSO 3: DEFINA O NOME DO DISPOSITIVO DO CLIENTE MANUALMENTE (Ex: Samsung A50)
+local NOME_DISPOSITIVO_LICENCIADO = "Samsung A50" -- Nome para exibição (MUDE AQUI!)
+-- ===============================================
+-- 🗺️ DADOS DAS ROTAS (Mantidas Inalteradas)
+-- ===============================================
+local ROTA_1_IDA = {
+    {833.93, 21.51, 1012.06}, {834.64, 21.42, 1012.06}, {835.37, 21.36, 1012.00},
+    {836.15, 21.34, 1012.00}, {836.82, 21.29, 1012.00}, {837.66, 21.20, 1012.00},
+    {838.83, 21.11, 1012.00}, {839.81, 20.98, 1012.00}, {840.65, 20.89, 1012.00},
+    {841.71, 20.86, 1012.00}, {842.73, 20.71, 1012.00}, {843.85, 20.62, 1012.00},
+    {845.64, 20.66, 1012.00}, {846.70, 20.52, 1012.00}, {847.74, 20.42, 1012.00},
+    {848.78, 20.33, 1012.00}, {849.72, 20.31, 1012.00}, {850.97, 20.23, 1012.00},
+    {852.82, 20.33, 1012.00}, {853.61, 20.20, 1012.00}, {853.61, 20.20, 1012.00},
+    {854.75, 19.89, 1012.00}, {855.86, 19.91, 1012.00}, {856.97, 19.82, 1012.00},
+    {857.75, 19.73, 1012.23}, 
+    {858.76, 19.60, 1012.00}, -- Ponto de Congelamento
+}
+local ROTA_1_VOLTA = {
+    {858.93, 19.63, 1012.00}, {858.28, 19.82, 1012.00}, {857.06, 19.77, 1012.05},
+    {856.11, 19.82, 1012.00}, {855.17, 19.86, 1012.00}, {855.17, 19.86, 1012.00},
+    {854.22, 19.99, 1012.00}, {853.12, 20.06, 1012.00}, {852.05, 20.19, 1012.00},
+    {850.74, 20.23, 1012.00}, {849.68, 20.30, 1012.00}, {848.35, 20.26, 1012.00},
+    {846.91, 20.40, 1012.00}, {844.97, 20.36, 1012.00}, {842.76, 20.76, 1012.00},
+    {840.49, 20.96, 1012.00}, {838.70, 21.17, 1012.00}, {837.30, 21.26, 1012.00},
+    {835.91, 21.22, 1012.00}, {835.25, 21.36, 1012.00}, {834.51, 21.48, 1012.06},
+    {834.27, 21.70, 1012.04}, -- Ponto de Congelamento
+}
+local ROTA_2_IDA = {
+    {834.05, 21.28, 1012.06}, {834.11, 22.06, 1012.00}, {834.02, 23.01, 1012.00},
+    {834.03, 23.45, 1012.00}, {834.03, 24.10, 1012.00}, {834.05, 25.11, 1012.00},
+    {834.01, 25.94, 1012.00}, {834.12, 27.05, 1012.00}, {834.20, 28.30, 1012.00},
+    {834.24, 29.31, 1012.00}, {834.37, 30.83, 1012.11}, {834.39, 32.51, 1012.80},
+    {834.47, 34.06, 1013.40}, {834.56, 35.36, 1013.80}, {834.64, 36.64, 1014.11},
+    {834.70, 37.82, 1014.36}, {834.91, 38.52, 1014.46}, {834.32, 39.62, 1014.62},
+    {833.81, 40.46, 1014.74}, {833.16, 41.39, 1014.79}, {832.54, 42.27, 1014.81},
+    {831.88, 42.96, 1014.81}, 
+    {831.44, 43.63, 1014.81}, -- Ponto de Congelamento
+}
+local ROTA_2_VOLTA = {
+    {831.21, 43.77, 1014.81}, {831.55, 43.64, 1014.81}, {831.94, 43.05, 1014.81},
+    {832.38, 42.39, 1014.81}, {832.91, 41.63, 1014.81}, {833.65, 40.61, 1014.80},
+    {834.04, 39.99, 1014.75}, {834.73, 39.11, 1014.68}, {834.68, 37.43, 1014.55},
+    {834.68, 36.32, 1014.30}, {834.60, 34.89, 1014.03}, {834.57, 33.47, 1013.66},
+    {834.55, 32.25, 1013.20}, {834.47, 30.76, 1012.70}, {834.37, 29.34, 1012.08},
+    {834.27, 28.09, 1012.00}, {834.10, 26.35, 1012.00}, {834.07, 24.91, 1012.00},
+    {834.17, 23.57, 1012.00}, {834.16, 22.62, 1012.00}, 
+    {834.12, 21.93, 1012.00}, -- Ponto de Congelamento
+}
+local ROTA_3_IDA = {
+    {834.14, 21.80, 1012.01}, {833.26, 21.82, 1012.00}, {832.52, 21.61, 1012.00},
+    {831.43, 21.30, 1012.00}, {830.33, 21.00, 1012.00}, {829.29, 20.61, 1012.00},
+    {827.66, 20.28, 1011.98}, {825.61, 19.88, 1011.97}, {824.22, 19.53, 1011.95},
+    {822.63, 18.96, 1011.73}, {821.07, 18.64, 1011.26}, {819.27, 18.31, 1010.74},
+    {817.89, 18.08, 1010.41}, {817.27, 17.96, 1010.26}, {815.92, 18.79, 1010.00},
+    {814.61, 19.58, 1009.77}, {813.50, 20.28, 1009.63}, {812.25, 20.77, 1009.50},
+    {811.05, 21.55, 1009.47}, {809.91, 22.14, 1009.44}, 
+    {808.97, 22.68, 1009.43}, -- Ponto de Congelamento
+}
+local ROTA_3_VOLTA = {
+    {808.51, 22.69, 1009.43}, {809.42, 22.37, 1009.44}, {811.30, 21.09, 1009.47},
+    {812.82, 20.13, 1009.54}, {814.47, 19.11, 1009.75}, {815.87, 18.24, 1009.99},
+    {817.06, 17.51, 1010.23}, {818.51, 17.80, 1010.56}, {820.08, 18.20, 1010.96},
+    {821.11, 18.48, 1011.27}, {822.28, 18.85, 1011.63}, {824.12, 19.35, 1011.95},
+    {826.05, 19.67, 1011.96}, {827.52, 19.99, 1011.97}, {829.13, 20.37, 1011.99},
+    {830.36, 20.53, 1011.99}, {831.33, 20.79, 1012.00}, {831.91, 21.18, 1012.00},
+    {833.49, 21.67, 1012.04}, 
+    {834.12, 21.79, 1012.01}, -- Ponto de Congelamento
+}
+-- ===============================================
+-- 🛡️ FUNÇÕES DE LICENÇA E SEGURANÇA
+-- ===============================================
+function obter_info_dispositivo()
+    local info = {
+        -- O script não trava, mas a segurança depende da sua variável ID_DISPOSITIVO_LICENCIADO
+        id = ID_DISPOSITIVO_LICENCIADO, 
+        nome = NOME_DISPOSITIVO_LICENCIADO 
+    }
+    return info
+end
+-- Converte a data de validade (AAAA-MM-DD) para segundos (epoch time)
+function data_para_epoch(data_str)
+    -- Assume que a data_str está no formato AAAA-MM-DD
+    local ano, mes, dia = data_str:match("^(%d%d%d%d)-(%d%d?)-(%d%d?)$")
+    if not ano then return 0 end
+    
+    local t = os.time({
+        year = tonumber(ano),
+        month = tonumber(mes),
+        day = tonumber(dia),
+        hour = 23, -- Define para o final do dia para incluir o dia inteiro
+        min = 59,
+        sec = 59
+    })
+    return t or 0
+end
+-- Verifica se o dispositivo está licenciado e dentro da validade
+function verificar_licenca()
+    local info = obter_info_dispositivo()
+    local nome_dispositivo = info.nome 
+    
+    local validade_epoch = data_para_epoch(DATA_VALIDADE_EXPIRACAO)
+    local agora_epoch = os.time()
+    
+    -- id_atual sempre será igual a ID_DISPOSITIVO_LICENCIADO (devido à correção de compatibilidade)
+    local licenciado_por_id = (info.id == ID_DISPOSITIVO_LICENCIADO) 
+    local dentro_da_validade = (agora_epoch <= validade_epoch)
+    
+    local status = ""
+    local motivo = ""
+    
+    if licenciado_por_id and dentro_da_validade then
+        status = "✅ DISPOSITIVO LIBERADO"
+        motivo = "A licença está ativa."
+    else
+        status = "❌ DISPOSITIVO BLOQUEADO"
+        if not licenciado_por_id then
+            motivo = motivo .. "ID do Dispositivo Incorreto. (Verifique a configuração do script).\n"
+        end
+        if not dentro_da_validade then
+            motivo = motivo .. "Licença Expirada em " .. DATA_VALIDADE_EXPIRACAO .. ".\n"
+        end
+        motivo = motivo .. "O script será encerrado."
+    end
+    
+    -- Exibe a mensagem solicitada: nome do celular, id, dispositivo liberado/bloqueado e data de validade
+    local mensagem_alerta = string.format(
+        "👨‍💻Pedro Modz tv 🇧🇷 \n" ..
+        "Status: **%s**\n\n" ..
+        "Dispositivo: **%s**\n" ..
+        "ID Configurado: %s\n\n" ..
+        "Data de Validade: **%s**\n\n" ..
+        "%s",
+        status,
+        nome_dispositivo,
+        ID_DISPOSITIVO_LICENCIADO,
+        DATA_VALIDADE_EXPIRACAO,
+        motivo
+    )
+    
+    gg.alert(mensagem_alerta)
+    
+    return licenciado_por_id and dentro_da_validade
+end
+-- ==============================
+-- BUSCA DE ENDEREÇOS (ATUALIZADA)
+-- ==============================
+
+function buscar_endereco_X()
+    gg.clearResults()
+    gg.setRanges(4)
+    gg.searchNumber(3957678913239325876, gg.TYPE_QWORD)
+    local HackersHouse = gg.getResults(250000)
+    local Offsets = {FirstOffset = {}, SecondOffset = {}}
+    local FinalResults = {}
+    
+    for i, v in ipairs(HackersHouse) do
+        Offsets['FirstOffset'][i] = {address = v.address - 80, flags = gg.TYPE_QWORD}
+        Offsets['SecondOffset'][i] = {address = v.address - 56, flags = gg.TYPE_QWORD}
+    end
+    
+    Offsets['FirstOffset'] = gg.getValues(Offsets['FirstOffset'])
+    Offsets['SecondOffset'] = gg.getValues(Offsets['SecondOffset'])
+    
+    local FinalIndex = 1
+    for i, v in ipairs(Offsets['FirstOffset']) do
+        if v.value == -4714470212211048449 and Offsets['SecondOffset'][i].value == 4936427053693485568 then
+            FinalResults[FinalIndex] = {address = v.address + 332, flags = gg.TYPE_FLOAT}
+            FinalIndex = FinalIndex + 1
+        end
+    end
+    
+    if #FinalResults > 0 then
+        gg.loadResults(FinalResults)
+        return FinalResults[1].address 
+    end
+    return nil
+end
+
+function buscar_endereco_Y()
+    gg.clearResults()
+    gg.setRanges(4)
+    gg.searchNumber(72057590799925263, gg.TYPE_QWORD)
+    local HackersHouse = gg.getResults(250000)
+    local Offsets = {FirstOffset = {}, SecondOffset = {}}
+    local FinalResults = {}
+    
+    for i, v in ipairs(HackersHouse) do
+        Offsets['FirstOffset'][i] = {address = v.address - 24, flags = gg.TYPE_QWORD}
+        Offsets['SecondOffset'][i] = {address = v.address + 436, flags = gg.TYPE_QWORD}
+    end
+    
+    Offsets['FirstOffset'] = gg.getValues(Offsets['FirstOffset'])
+    Offsets['SecondOffset'] = gg.getValues(Offsets['SecondOffset'])
+    
+    local FinalIndex = 1
+    for i, v in ipairs(Offsets['FirstOffset']) do
+        if v.value == -4678441740564057119 and Offsets['SecondOffset'][i].value == 4798585402980040703 then
+            FinalResults[FinalIndex] = {address = v.address + 364, flags = gg.TYPE_FLOAT}
+            FinalIndex = FinalIndex + 1
+        end
+    end
+    
+    if #FinalResults > 0 then
+        gg.loadResults(FinalResults)
+        return FinalResults[1].address 
+    end
+    return nil
+end
+
+function buscar_endereco_Z()
+    gg.clearResults()
+    gg.setRanges(4)
+    gg.searchNumber(3957678913239325876, gg.TYPE_QWORD)
+    local HackersHouse = gg.getResults(250000)
+    local Offsets = {FirstOffset = {}, SecondOffset = {}}
+    local FinalResults = {}
+    
+    for i, v in ipairs(HackersHouse) do
+        Offsets['FirstOffset'][i] = {address = v.address - 4, flags = gg.TYPE_QWORD}
+        Offsets['SecondOffset'][i] = {address = v.address - 80, flags = gg.TYPE_QWORD}
+    end
+    
+    Offsets['FirstOffset'] = gg.getValues(Offsets['FirstOffset'])
+    Offsets['SecondOffset'] = gg.getValues(Offsets['SecondOffset'])
+    
+    local FinalIndex = 1
+    for i, v in ipairs(Offsets['FirstOffset']) do
+        if v.value == -4706511522947362922 and Offsets['SecondOffset'][i].value == -4714470212211048449 then
+            FinalResults[FinalIndex] = {address = v.address + 264, flags = gg.TYPE_FLOAT}
+            FinalIndex = FinalIndex + 1
+        end
+    end
+    
+    if #FinalResults > 0 then
+        gg.loadResults(FinalResults)
+        return FinalResults[1].address 
+    end
+    return nil
+end
+
+function buscar_enderecos_iniciais()
+    gg.toast("🔍 Localizando Player...")
+    ENDERECO_X = buscar_endereco_X()
+    ENDERECO_Y = buscar_endereco_Y()
+    ENDERECO_Z = buscar_endereco_Z()
+
+    if not ENDERECO_X or not ENDERECO_Y or not ENDERECO_Z then
+        gg.alert("❌ Falha ao localizar os endereços X, Y ou Z. O bot não pode iniciar.")
+        return false
+    end
+    
+    gg.toast("✅ Endereços encontrados com sucesso!")
+    return true
+end
+
+-- ===============================================
+-- 📐 FUNÇÕES DE MOVIMENTO E DISTÂNCIA
+-- ===============================================
+function mover_para_local(x, y, z)
+    if not ENDERECO_X or not ENDERECO_Y or not ENDERECO_Z then
+        return false
+    end
+
+    gg.setValues({{address = ENDERECO_X, flags = gg.TYPE_FLOAT, value = x}})
+    gg.setValues({{address = ENDERECO_Y, flags = gg.TYPE_FLOAT, value = y}})
+    gg.setValues({{address = ENDERECO_Z, flags = gg.TYPE_FLOAT, value = z}})
+    
+    gg.sleep(math.floor(VELOCIDADE_FARM * 1000)) 
+    
+    return true
+end
+function calcular_distancia_3d(p1, p2)
+    local dx = p2[1] - p1[1]
+    local dy = p2[2] - p1[2]
+    local dz = p2[3] - p1[3]
+    return math.sqrt(dx*dx + dy*dy + dz*dz)
+end
+function calcular_distancia_rota(rota)
+    local distancia_total = 0.0
+    
+    for i = 2, #rota do
+        local p1 = rota[i-1]
+        local p2 = rota[i]
+        local distancia_segmento = calcular_distancia_3d(p1, p2)
+        distancia_total = distancia_total + distancia_segmento
+    end
+    
+    return distancia_total
+end
+-- ===============================================
+-- 🧊 FUNÇÃO PRINCIPAL DE ROTA (MODIFICADA PARA CONGELAMENTO TRAVADO)
+-- ===============================================
+function percorrer_rota(rota, nome_rota, tempo_espera_final)
+
+    gg.toast("Iniciando Rota: " .. nome_rota)
+    
+    local distancia_total = calcular_distancia_rota(rota)
+    local distancia_restante = distancia_total
+    
+    for i, local_coord in ipairs(rota) do
+
+        local x, y, z = local_coord[1], local_coord[2], local_coord[3]
+        
+        if i > 1 then
+            local p_anterior = rota[i-1]
+            local distancia_segmento = calcular_distancia_3d(p_anterior, local_coord)
+            distancia_restante = distancia_restante - distancia_segmento
+        end
+
+        local restante_formatado = math.max(0, distancia_restante)
+        if i < #rota then
+            gg.toast(string.format("🗺️ %s | Ponto %d/%d | Restante: %.2f m", nome_rota, i, #rota, restante_formatado))
+        else
+            gg.toast(string.format("🗺️ %s | Ponto Final! Distância Total: %.2f m", nome_rota, distancia_total))
+        end
+        
+        if not mover_para_local(x, y, z) then
+            return false
+        end
+    end
+
+    -- Congelamento no ponto final (TRAVADO: reescreve a coordenada a cada 50ms)
+    if tempo_espera_final and tempo_espera_final > 0 then
+        local ultima_coord = rota[#rota]
+        local x, y, z = ultima_coord[1], ultima_coord[2], ultima_coord[3]
+        
+        local total_ms = tempo_espera_final * 1000
+        -- Calcula o número de vezes que a escrita de memória deve se repetir
+        local num_repeticoes = math.ceil(total_ms / INTERVALO_CONGELAMENTO_MS)
+        local repeticoes_por_segundo = 1000 / INTERVALO_CONGELAMENTO_MS
+        
+        gg.toast(string.format("🧊 CONGELANDO (TRAVADO) em X=%.2f por %d segundos...", x, tempo_espera_final))
+        
+        for i = 1, num_repeticoes do
+            -- Re-escreve as coordenadas na memória para forçar o travamento da posição
+            gg.setValues({{address = ENDERECO_X, flags = gg.TYPE_FLOAT, value = x}})
+            gg.setValues({{address = ENDERECO_Y, flags = gg.TYPE_FLOAT, value = y}})
+            gg.setValues({{address = ENDERECO_Z, flags = gg.TYPE_FLOAT, value = z}})
+            
+            -- Atualiza o Toast a cada 1 segundo (para não sobrecarregar as mensagens)
+            if i % repeticoes_por_segundo == 0 then
+                local tempo_passado = math.floor(i / repeticoes_por_segundo)
+                local tempo_restante = tempo_espera_final - tempo_passado
+                gg.toast(string.format("🧊 CONGELAMENTO TRAVADO | Faltam %d segundos...", tempo_restante))
+            end
+            
+            gg.sleep(INTERVALO_CONGELAMENTO_MS)
+        end
+    end
+    
+    gg.toast("Posição Descongelada. Próxima rota...")
+    return true
+end
+-- ===============================================
+-- 🏃 LOOP DE FARM (COM LIMITE DE TEMPO)
+-- ===============================================
+function iniciar_loop_farm()
+    if not buscar_enderecos_iniciais() then
+        return 
+    end
+
+    local tempo_inicio = os.time()
+    local tempo_fim = tempo_inicio + TEMPO_MAXIMO_FARM_SEGUNDOS
+    local contador_loop = 1
+
+    while os.time() < tempo_fim do 
+        local tempo_restante = tempo_fim - os.time()
+        local horas = math.floor(tempo_restante / 3600)
+        local minutos = math.floor((tempo_restante % 3600) / 60)
+        local segundos = tempo_restante % 60
+        
+        local tempo_restante_formatado = string.format("%02dh:%02dm:%02ds", horas, minutos, segundos)
+
+        gg.toast("--- LOOP #" .. contador_loop .. " INICIADO | Tempo Restante: " .. tempo_restante_formatado .. " ---")
+        
+        -- ROTA 1
+        if not percorrer_rota(ROTA_1_IDA, "ROTA 1 IDA", TEMPO_ESPERA_FIM_IDA) then break end
+        if os.time() >= tempo_fim then break end
+        if not percorrer_rota(ROTA_1_VOLTA, "ROTA 1 VOLTA", TEMPO_ESPERA_FIM_VOLTA) then break end
+        if os.time() >= tempo_fim then break end
+        
+        -- ROTA 2
+        if not percorrer_rota(ROTA_2_IDA, "ROTA 2 IDA", TEMPO_ESPERA_FIM_IDA) then break end
+        if os.time() >= tempo_fim then break end
+        if not percorrer_rota(ROTA_2_VOLTA, "ROTA 2 VOLTA", TEMPO_ESPERA_FIM_VOLTA) then break end
+        if os.time() >= tempo_fim then break end
+
+        -- ROTA 3
+        if not percorrer_rota(ROTA_3_IDA, "ROTA 3 IDA", TEMPO_ESPERA_FIM_IDA) then break end
+        if os.time() >= tempo_fim then break end
+        if not percorrer_rota(ROTA_3_VOLTA, "ROTA 3 VOLTA", TEMPO_ESPERA_FIM_VOLTA) then break end 
+        if os.time() >= tempo_fim then break end
+        
+        contador_loop = contador_loop + 1
+    end
+    
+    if os.time() >= tempo_fim then
+        gg.toast("✅ Bot Farm parado automaticamente. O limite de tempo (" .. TEMPO_MAXIMO_FARM_SEGUNDOS/60 .. " minutos) foi atingido.")
+    else
+        gg.toast("❌ Bot Farm encerrado devido a um erro na rota.")
+    end
+end
+-- ===============================================
+-- ⚡ FUNÇÃO: CONFIGURAR VELOCIDADE
+-- ===============================================
+function solicitar_e_configurar_velocidade()
+    local op = gg.choice({
+        "1. Lento (1.0s)",
+        "2. Padrão (0.3s)",
+        "3. Médio (0.2s)",
+        "4. Rápido (0.1s)",
+        "5. Super Rápido (0.01s)",
+    }, nil, "⚡ Selecione a Velocidade de Teletransporte:")
+    
+    local velocidades = {
+        [1] = 1.0,
+        [2] = 0.3,
+        [3] = 0.2,
+        [4] = 0.1,
+        [5] = 0.01,
+    }
+    
+    if op and velocidades[op] then
+        VELOCIDADE_FARM = velocidades[op]
+        gg.toast(string.format("Velocidade ajustada para %.2fs.", VELOCIDADE_FARM))
+        return true
+    elseif op == nil then
+        gg.toast("Configuração de velocidade cancelada.")
+        return false
+    else
+        gg.alert("❌ Opção de velocidade inválida.")
+        return false
+    end
+end
+-- ===============================================
+-- ⏱️ FUNÇÃO PARA CONFIGURAR TEMPO DE FARM
+-- ===============================================
+function solicitar_e_configurar_tempo()
+    local op = gg.choice({
+        "5 Minutos", "10 Minutos", "16 Minutos", "20 Minutos", "30 Minutos",
+        "1 Hora", "2 Horas", "3 Horas", "4 Horas", "5 Horas", "6 Horas", "7 Horas"
+    }, nil, "⏱️ Selecione o Limite de Tempo para o Farm:")
+    
+    local tempos_em_segundos = {
+        [1] = 5 * 60,
+        [2] = 10 * 60,
+        [3] = 16 * 60,
+        [4] = 20 * 60,
+        [5] = 30 * 60,
+        [6] = 1 * 3600,
+        [7] = 2 * 3600,
+        [8] = 3 * 3600,
+        [9] = 4 * 3600,
+        [10] = 5 * 3600,
+        [11] = 6 * 3600,
+        [12] = 7 * 3600,
+    }
+    
+    if op and tempos_em_segundos[op] then
+        TEMPO_MAXIMO_FARM_SEGUNDOS = tempos_em_segundos[op]
+        local minutos_total = TEMPO_MAXIMO_FARM_SEGUNDOS / 60
+        gg.toast(string.format("Tempo de farm ajustado para %d minutos.", minutos_total))
+        return true
+    elseif op == nil then
+        gg.toast("Configuração de tempo cancelada.")
+        return false
+    else
+        gg.alert("❌ Opção de tempo inválida.")
+        return false
+    end
+end
+-- ===============================================
+-- 🚀 MENU DO BOT FARM
+-- ===============================================
+function menuBotFarm()
+    
+    -- 🚨 VERIFICAÇÃO DE LICENÇA (EXECUTA E EXIBE AS INFORMAÇÕES ANTES DE TUDO)
+    if not verificar_licenca() then
+        return -- Sai do script se o ID ou a Validade falhar
+    end
+    
+    while true do
+        local menu = gg.choice({
+            "▶️ INICIAR BOT FARM MINA", 
+            "⬅️ 𝗩𝗼𝗹𝘁𝗮𝗿"
+        }, nil, "🤖 Bot Farm - Menu Principal")
+
+        if menu == 1 then
+            -- 1. Configura a velocidade
+            if solicitar_e_configurar_velocidade() then
+                -- 2. Configura o tempo de farm
+                if solicitar_e_configurar_tempo() then
+                    -- 3. Inicia o farm
+                    iniciar_loop_farm()
+                end
+            end
+        elseif menu == 2 or menu == nil then
+            gg.toast("Bot Farm Encerrado.")
+            break
+        end
+    end
+end
+-- =====================================================================
+-- 🚜 FARM ÔNIBUS COM MENU X Y Z - BRANDÃO MODZ
+-- =====================================================================
+ResultadosX, ResultadosY, ResultadosZ = {}, {}, {}
+EnderecosCheckpoint = {}
+FARM_ONIBUS_ATIVO = false
+
+LOCAL_LIMBO_ONIBUS = {
+    x = 2811.6335449218,
+    y = -1229.87670898,
+    z = 24.0
+}
+
+-- =============================
+-- 📐 MENU EIXO X
+-- =============================
+function menuEixoX_Onibus()
+    local m = gg.choice({
+        "👨‍💻 Force point",
+        "🆓 Force point+",
+        "🆓 Force point",
+        "🛑 Checkpoint",
+        "⬅️ Voltar"
+    }, nil, "👨‍💻 Forçar Checkpoint 2")
+
+    if m == 1 then
+        gg.clearResults()
+        gg.setRanges(gg.REGION_C_ALLOC)
+        gg.searchNumber("-1120~-1000", gg.TYPE_FLOAT)
+    elseif m == 2 then
+        gg.refineNumber("-1590~-1500", gg.TYPE_FLOAT)
+    elseif m == 3 then
+        gg.refineNumber("-1720~-1615", gg.TYPE_FLOAT)
+    elseif m == 4 then
+        ResultadosX = gg.getResults(gg.getResultCount())
+        gg.toast("✅ Force point")
+    end
+end
+
+-- =============================
+-- 📐 MENU EIXO Y
+-- =============================
+function menuEixoY_Onibus()
+    local m = gg.choice({
+        "👨‍💻 Force point",
+        "🆓 Force point+",
+        "🆓 Force point",
+        "🛑 Checkpoint",
+        "⬅️ Voltar"
+    }, nil, "👨‍💻Force point 3")
+
+    if m == 1 then
+        gg.clearResults()
+        gg.setRanges(gg.REGION_C_ALLOC)
+        gg.searchNumber("-1300~-1200", gg.TYPE_FLOAT)
+    elseif m == 2 then
+        gg.refineNumber("-2125~-2000", gg.TYPE_FLOAT)
+    elseif m == 3 then
+        gg.refineNumber("-2700~-2590", gg.TYPE_FLOAT)
+    elseif m == 4 then
+        ResultadosY = gg.getResults(gg.getResultCount())
+        gg.toast("✅ Force point")
+    end
+end
+
+-- =============================
+-- 📐 MENU EIXO Z
+-- =============================
+function menuEixoZ_Onibus()
+    local m = gg.choice({
+        "👨‍💻 Force point",
+        "🆓 Force point+",
+        "🆓 Force point",
+        "🛑 Checkpoint",
+        "⬅️ Voltar"
+    }, nil, "👨‍💻Force point 1")
+
+    if m == 1 then
+        gg.clearResults()
+        gg.setRanges(gg.REGION_C_ALLOC)
+        gg.searchNumber("29~32", gg.TYPE_FLOAT)
+    elseif m == 2 then
+        gg.refineNumber("43~45", gg.TYPE_FLOAT)
+    elseif m == 3 then
+        gg.refineNumber("53~55", gg.TYPE_FLOAT)
+    elseif m == 4 then
+        ResultadosZ = gg.getResults(gg.getResultCount())
+        gg.toast("✅ Force point")
+    end
+end
+
+-- =============================
+-- 🎯 FIXAR CHECKPOINT
+-- =============================
+function fixarCheckpoint_Onibus()
+    gg.clearResults()
+    gg.setRanges(gg.REGION_C_BSS)
+    gg.searchNumber("-869.43798828125;-2609.40087890625;32.69800186157", gg.TYPE_FLOAT)
+    if gg.getResultCount() >= 3 then
+        EnderecosCheckpoint = gg.getResults(3)
+        gg.toast("✅ Checkpoint")
+    else
+        gg.alert("❌ Force os point primeiro")
+    end
+end
+
+-- =============================
+-- 🚍 SET XYZ
+-- =============================
+function setXYZ_Onibus(x, y, z, freeze)
+    local t = {}
+    for _,v in ipairs(ResultadosX) do table.insert(t,{address=v.address,flags=gg.TYPE_FLOAT,value=x,freeze=freeze}) end
+    for _,v in ipairs(ResultadosY) do table.insert(t,{address=v.address,flags=gg.TYPE_FLOAT,value=y,freeze=freeze}) end
+    for _,v in ipairs(ResultadosZ) do table.insert(t,{address=v.address,flags=gg.TYPE_FLOAT,value=z,freeze=freeze}) end
+    if freeze then gg.addListItems(t) else gg.clearList() end
+    gg.setValues(t)
+end
+
+-- =============================
+-- 🚜 FARM ÔNIBUS
+-- =============================
+function iniciarFarmOnibus()
+    if #ResultadosX == 0 or #ResultadosY == 0 or #ResultadosZ == 0 or #EnderecosCheckpoint == 0 then
+        gg.alert("❌ Force os point primeiro")
+        return
+    end
+
+    FARM_ONIBUS_ATIVO = true
+    gg.toast("🚍 Farm Ônibus Ativado")
+
+    local ux, uy, uz = 0,0,0
+    local tCheckpoint = os.clock()
+    local tLimbo = os.clock()
+    local noLimbo = false
+
+    while FARM_ONIBUS_ATIVO do
+        local v = gg.getValues(EnderecosCheckpoint)
+        local cx, cy, cz = v[1].value, v[2].value, v[3].value
+
+        if cx ~= ux or cy ~= uy or cz ~= uz then
+            setXYZ_Onibus(cx,cy,cz,true)
+            ux,uy,uz = cx,cy,cz
+            tCheckpoint = os.clock()
+            noLimbo = false
+
+        elseif os.clock() - tCheckpoint >= 1 and not noLimbo then
+            setXYZ_Onibus(LOCAL_LIMBO_ONIBUS.x, LOCAL_LIMBO_ONIBUS.y, LOCAL_LIMBO_ONIBUS.z, true)
+            noLimbo = true
+            tLimbo = os.clock()
+
+        elseif noLimbo and os.clock() - tLimbo >= 8 then
+            setXYZ_Onibus(ux,uy,uz,true)
+            gg.sleep(200)
+            setXYZ_Onibus(LOCAL_LIMBO_ONIBUS.x, LOCAL_LIMBO_ONIBUS.y, LOCAL_LIMBO_ONIBUS.z,true)
+            tLimbo = os.clock()
+        end
+
+        gg.sleep(120)
+    end
+
+    gg.clearList()
+    gg.toast("⛔ Farm Ônibus Parado")
+end
+
+-- ==============================
+-- 🗺️ TELEPORTES - BRANDÃO MODZ
+-- ==============================
+local ultimoMenu = "principal"
+local ultimaCategoria = nil
+local END_X, END_Y, END_Z
+
+-- ==============================
+-- NOVAS FUNÇÕES DE BUSCA (ATUALIZADAS)
+-- ==============================
+
+function buscar_X_float()
+    gg.clearResults()
+    gg.setRanges(4)
+    gg.searchNumber(3957678913239325876, gg.TYPE_QWORD)
+    local r = gg.getResults(250000)
+    if #r == 0 then return nil end
+
+    local f1, f2 = {}, {}
+    for i, v in ipairs(r) do
+        f1[i] = {address = v.address - 80, flags = gg.TYPE_QWORD}
+        f2[i] = {address = v.address - 56, flags = gg.TYPE_QWORD}
+    end
+
+    f1 = gg.getValues(f1)
+    f2 = gg.getValues(f2)
+
+    for i, v in ipairs(f1) do
+        if v.value == -4714470212211048449 and f2[i].value == 4936427053693485568 then
+            -- Endereço base (f1.address) + 332 conforme seu código
+            return v.address + 332
+        end
+    end
+    return nil
+end
+
+function buscar_Y_float()
+    gg.clearResults()
+    gg.setRanges(4)
+    gg.searchNumber(72057590799925263, gg.TYPE_QWORD)
+    local r = gg.getResults(250000)
+    if #r == 0 then return nil end
+
+    local f1, f2 = {}, {}
+    for i, v in ipairs(r) do
+        f1[i] = {address = v.address - 24, flags = gg.TYPE_QWORD}
+        f2[i] = {address = v.address + 436, flags = gg.TYPE_QWORD}
+    end
+
+    f1 = gg.getValues(f1)
+    f2 = gg.getValues(f2)
+
+    for i, v in ipairs(f1) do
+        if v.value == -4678441740564057119 and f2[i].value == 4798585402980040703 then
+            -- Endereço base (f1.address) + 364 conforme seu código
+            return v.address + 364
+        end
+    end
+    return nil
+end
+
+function buscar_Z_float()
+    gg.clearResults()
+    gg.setRanges(4)
+    gg.searchNumber(3957678913239325876, gg.TYPE_QWORD)
+    local r = gg.getResults(250000)
+    if #r == 0 then return nil end
+
+    local f1, f2 = {}, {}
+    for i, v in ipairs(r) do
+        f1[i] = {address = v.address - 4, flags = gg.TYPE_QWORD}
+        f2[i] = {address = v.address - 80, flags = gg.TYPE_QWORD}
+    end
+
+    f1 = gg.getValues(f1)
+    f2 = gg.getValues(f2)
+
+    for i, v in ipairs(f1) do
+        if v.value == -4706511522947362922 and f2[i].value == -4714470212211048449 then
+            -- Endereço base (f1.address) + 264 conforme seu código
+            return v.address + 264
+        end
+    end
+    return nil
+end
+
+-- ==============================
+-- SISTEMA DE TELEPORTE
+-- ==============================
+
+function localizarXYZ()
+    if END_X and END_Y and END_Z then return true end
+    gg.toast("⏳ Buscando coordenadas...")
+    
+    END_X = buscar_X_float()
+    END_Y = buscar_Y_float()
+    END_Z = buscar_Z_float()
+    
+    if END_X and END_Y and END_Z then 
+        gg.toast("✅ Coordenadas Fixadas!")
+        return true 
+    end
+    
+    gg.alert("❌ Erro: Não foi possível encontrar os endereços na memória.")
+    return false
+end
+
+function teleportar(x, y, z)
+    if not localizarXYZ() then return end
+    gg.setValues({
+        {address=END_X, flags=gg.TYPE_FLOAT, value=x},
+        {address=END_Y, flags=gg.TYPE_FLOAT, value=y},
+        {address=END_Z, flags=gg.TYPE_FLOAT, value=z}
+    })
+    gg.toast("📍 Teleportado com sucesso!")
+end
+
+-- ==============================
+-- TABELA DE LOCAIS E MENU
+-- ==============================
+
+local teleportes = {
+    ["💼 Empregos"] = {
+        {"⛏️ Mina", -91.6739, -1575.6170, 63.4404},
+        {"🚚 Caminhão", -218.8253, -235.8216, 1.4296},
+        {"🔥 Bombeiro", -1301.5764, -2068.9956, 47.8951},
+        {"🚌 Ônibus", -307.8830, -1315.6705, 31.0929},
+    },
+    ["🏛️ Locais Públicos"] = {
+        {"🚨 Delegacia", 626.2164, -1406.2335, 6.6357},
+        {"🏥 Hospital", 871.4465, -1909.0753, 2.2951},
+        {"🏢 Prefeitura", 622.6620, -1841.9121, 1.9031},
+        {"⛽ Posto", -270.1064, -1082.7677, 29.5271},
+    },
+    ["🚗 Serviços"] = {
+        {"💎 Conce Premium", 553.1697, -1968.9642, 1.9443},
+        {"🏍️ Conce Moto", 1069.9243, -1906.0227, 1.5044},
+        {"🚘 Leilão Carros", -1504.2800, -1317.8626, 54.0831},
+    },
+    ["🚫 Outros"] = {
+        {"🍻 Bar", 800.1826, -1493.6368, 3.0293},
+        {"🔫 Loja de Armas", -907.4672, -1852.6701, 54.3391},
+        {"🎖️ Exército", -900.6465, -1152.7435, 30.4008},
+    }
+}
+
+function menuTeleportes()
+    while true do
+        local categorias = {}
+        for k,_ in pairs(teleportes) do
+            table.insert(categorias, k)
+        end
+        table.insert(categorias, "⬅ Voltar")
+
+        local op = gg.choice(categorias, nil, "🗺️ MENU TELEPORTES")
+        if op == nil or categorias[op] == "⬅ Voltar" then
+            return
+        end
+
+        local categoria = categorias[op]
+
+        while true do
+            local lista = {}
+            for _,v in ipairs(teleportes[categoria]) do
+                table.insert(lista, v[1])
+            end
+            table.insert(lista, "⬅ Voltar")
+
+            local sel = gg.choice(lista, nil, categoria)
+            if sel == nil or lista[sel] == "⬅ Voltar" then
+                break
+            end
+
+            local tp = teleportes[categoria][sel]
+            teleportar(tp[2], tp[3], tp[4])
+            gg.toast("📍 Teleportado!")
+            gg.sleep(300)
+        end
+    end
+end
+
+
+
+
+local speedCache = { addresses = nil, lastTarget = "3.14159274101", lastSpeed = nil }
+local speedAgCache = { addresses = nil, lastTarget = "974.40002441406", lastSpeed = nil }
+local superPuloCache = { addresses = nil, lastTarget = "4.15768349e21", lastJumpValue = nil }
+local lightMapCache = { addresses = nil, lastTarget = "974.40002441406", lastValue = nil }
+local vegetacaoCache = { addresses = nil, lastTarget = "223.27423095703", lastValue = nil }
+
+function ativarSpeed(vel)
+ if type(vel)~="number" or vel<=0 then gg.toast("⚠️ Velocidade inválida") return end
+ if speedCache.addresses then
+   local edits={}
+   for i,addr in ipairs(speedCache.addresses) do edits[i] = {address=addr, flags=gg.TYPE_FLOAT, value=vel} end
+   gg.setValues(edits)
+   speedCache.lastSpeed = vel
+   gg.toast("👣 Speed: "..vel.."x")
+   gg.clearResults()
+   return
+ end
+ gg.clearResults()
+ gg.searchNumber(speedCache.lastTarget, gg.TYPE_FLOAT)
+ local res = gg.getResults(5000)
+ if #res==0 then gg.toast("❌ Speed base não encontrada") return end
+ speedCache.addresses = {}
+ for i,v in ipairs(res) do speedCache.addresses[i] = v.address - 36 end
+ local edits={}
+ for i,addr in ipairs(speedCache.addresses) do edits[i] = {address=addr, flags=gg.TYPE_FLOAT, value=vel} end
+ gg.setValues(edits)
+ speedCache.lastSpeed = vel
+ gg.toast("👣 Speed Hack ativado: "..vel.."x")
+ gg.clearResults()
+end
+
+function ativarSpeedAgachado(vel)
+ if type(vel)~="number" or vel<=0 then gg.toast("⚠️ Vel inválida") return end
+ if speedAgCache.addresses then
+   local edits={}
+   for i,addr in ipairs(speedAgCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=vel} end
+   gg.setValues(edits)
+   speedAgCache.lastSpeed = vel
+   gg.toast("🦇 Speed Agachado: "..vel.."x")
+   gg.clearResults()
+   return
+ end
+ gg.clearResults()
+ gg.searchNumber(speedAgCache.lastTarget, gg.TYPE_FLOAT)
+ local res = gg.getResults(5000)
+ if #res==0 then gg.toast("❌ Speed agachado base não encontrada") return end
+ speedAgCache.addresses = {}
+ for i,v in ipairs(res) do speedAgCache.addresses[i] = v.address - 72 end
+ local edits={}
+ for i,addr in ipairs(speedAgCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=vel} end
+ gg.setValues(edits)
+ speedAgCache.lastSpeed = vel
+ gg.toast("🦇 Speed Agachado ativado: "..vel.."x")
+ gg.clearResults()
+end
+
+function ativarSuperPulo(val)
+ if type(val)~="number" or val<=0 then gg.toast("⚠️ Valor inválido"); return end
+ if superPuloCache.addresses then
+   local edits={}
+   for i,addr in ipairs(superPuloCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=val} end
+   gg.setValues(edits)
+   superPuloCache.lastJumpValue = val
+   gg.toast("🦘 Super Pulo: "..val)
+   gg.clearResults()
+   return
+ end
+ gg.clearResults()
+ gg.searchNumber(superPuloCache.lastTarget, gg.TYPE_FLOAT)
+ local res = gg.getResults(5000)
+ if #res==0 then gg.toast("❌ Valor base não encontrado"); return end
+ superPuloCache.addresses={}
+ for i,v in ipairs(res) do superPuloCache.addresses[i] = v.address - 36 end
+ local edits={}
+ for i,addr in ipairs(superPuloCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=val} end
+ gg.setValues(edits)
+ superPuloCache.lastJumpValue = val
+ gg.toast("🦘 Super Pulo ativado: "..val)
+ gg.clearResults()
+end
+
+
+
+function lightMapOn()
+ if lightMapCache.addresses then
+   local edits={}
+   for i,addr in ipairs(lightMapCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=1.0} end
+   gg.setValues(edits)
+   gg.toast("💡 Light Map ON")
+   gg.clearResults()
+   return
+ end
+ gg.clearResults()
+ gg.searchNumber(lightMapCache.lastTarget, gg.TYPE_FLOAT)
+ local res = gg.getResults(5000)
+ if #res==0 then gg.toast("❌ LightMap base não encontrada") return end
+ lightMapCache.addresses={}
+ for i,v in ipairs(res) do lightMapCache.addresses[i] = v.address + 64 end
+ local edits={}
+ for i,addr in ipairs(lightMapCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=1.0} end
+ gg.setValues(edits)
+ gg.toast("💡 Light Map ativado")
+ gg.clearResults()
+end
+
+function lightMapOff()
+ if not lightMapCache.addresses then
+   gg.clearResults()
+   gg.searchNumber(lightMapCache.lastTarget, gg.TYPE_FLOAT)
+   local res = gg.getResults(5000)
+   if #res==0 then gg.toast("❌ LightMap base não encontrada") return end
+   lightMapCache.addresses={}
+   for i,v in ipairs(res) do lightMapCache.addresses[i] = v.address + 64 end
+ end
+ local edits={}
+ for i,addr in ipairs(lightMapCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=0.20000000298} end
+ gg.setValues(edits)
+ gg.toast("💡 Light Map OFF")
+ gg.clearResults()
+end
+
+function vegetacaoOn()
+ if vegetacaoCache.addresses then
+   local edits={}
+   for i,addr in ipairs(vegetacaoCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=1.0} end
+   gg.setValues(edits)
+   gg.toast("🌿 Vegetação ON")
+   gg.clearResults()
+   return
+ end
+ gg.clearResults()
+ gg.searchNumber(vegetacaoCache.lastTarget, gg.TYPE_FLOAT)
+ local res = gg.getResults(5000)
+ if #res==0 then gg.toast("❌ Vegetação base não encontrada") return end
+ vegetacaoCache.addresses={}
+ for i,v in ipairs(res) do vegetacaoCache.addresses[i] = v.address + 32 end
+ local edits={}
+ for i,addr in ipairs(vegetacaoCache.addresses) do edits[i]={address=addr,flags=gg.TYPE_FLOAT,value=1.0} end
+ gg.setValues(edits)
+ gg.toast("🌿 Vegetação ativada")
+ gg.clearResults()
+end
+
+function vegetacaoOff()
+ vegetacaoOn() -- reutiliza (pode ajustar)
+end
+
+-- ===============================================
+-- === FUNÇÕES WALLHACK E TELA ESTICADA ===
+-- ===============================================
+function wallon()
+   gg.clearResults()
+   gg.searchNumber("60", gg.TYPE_FLOAT)
+   gg.getResults(0)
+   gg.editAll("60.7", gg.TYPE_FLOAT)
+   gg.toast("Wall hack ON")
+   gg.clearResults()
+end
+
+function walloff()
+   gg.clearResults()
+   gg.searchNumber("60.7", gg.TYPE_FLOAT)
+   gg.getResults(0)
+   gg.editAll("60", gg.TYPE_FLOAT)
+   gg.toast("Wall hack OFF")
+   gg.clearResults()
+end
+
+function telaEsticadaOn()
+   gg.clearResults()
+   gg.searchNumber("70", gg.TYPE_FLOAT)
+   gg.getResults(0)
+   gg.editAll("120", gg.TYPE_FLOAT)
+   gg.toast("Tela esticada ON")
+   gg.clearResults()
+end
+
+function telaEsticadaOff()
+   gg.clearResults()
+   gg.searchNumber("120", gg.TYPE_FLOAT)
+   gg.getResults(0)
+   gg.editAll("70", gg.TYPE_FLOAT)
+   gg.toast("Tela esticada OFF")
+   gg.clearResults()
+end
+
+function menuJogo()
+    while true do
+        local m = gg.choice({
+            "💡 Light Map ON",
+            "💡 Light Map OFF",
+            "🌿 Vegetação ON",
+            "🌿 Vegetação OFF",
+            "🧱 WallHack ON",
+            "🧱 WallHack OFF",
+            "📺 Tela Esticada ON",
+            "📺 Tela Esticada OFF",
+            "⬅️ Voltar"
+        }, nil, "🎮 MENU JOGO")
+
+        if not m or m == 9 then return end
+
+        if m == 1 then
+            lightMapOn()
+
+        elseif m == 2 then
+            lightMapOff()
+
+        elseif m == 3 then
+            vegetacaoOn()
+
+        elseif m == 4 then
+            vegetacaoOff()
+
+        elseif m == 5 then
+            wallon()
+
+        elseif m == 6 then
+            walloff()
+
+        elseif m == 7 then
+            telaEsticadaOn()
+
+        elseif m == 8 then
+            telaEsticadaOff()
+        end
+    end
+end
+
+
+-- =============================
+-- 🚜 MENU FARM ÔNIBUS
+-- =============================
+function menuFarmOnibus()
+    local m = gg.choice({
+        "📍 ➋ Forçagem point",
+        "📍 ➌ Forçagem point",
+        "📍 ➊ Forçagem point",
+        "🛑    Checkpoint",
+        "🚍 Iniciar Farm Ônibus (beta)",
+        "⛔ Parar Farm",
+        "⬅️ Voltar"
+    }, nil, "🚌 FARM ÔNIBUS (free)")
+
+    if m == 1 then menuEixoX_Onibus() end
+    if m == 2 then menuEixoY_Onibus() end
+    if m == 3 then menuEixoZ_Onibus() end
+    if m == 4 then fixarCheckpoint_Onibus() end
+    if m == 5 then iniciarFarmOnibus() end
+    if m == 6 then FARM_ONIBUS_ATIVO = false end
+end
+
+
+-- ===============================
+-- VARIÁVEIS
+-- ===============================
+local playerX, playerY, playerZ = nil, nil, nil
+local cpX, cpY, cpZ = nil, nil, nil
+local lastCpX = 0
+
+-- ===============================
+-- BUSCA DE ENDEREÇOS
+-- ===============================
+function buscarTudo()
+    gg.toast("👨‍💻...")
+
+    -- PLAYER
+    playerZ = buscarNovoEndereco("3957678913239325876", -4, -4706511522947362922, -80, -4714470212211048449, 264)
+
+    -- PLAYER Y (Baseado no seu código: search 72057590799925263, off -24 e 436)
+    playerY = buscarNovoEndereco("72057590799925263", -24, -4678441740564057119, 436, 4798585402980040703, 364)
+
+    -- PLAYER X (Baseado no seu código: search 3957678913239325876, off -80 e -56)
+    playerX = buscarNovoEndereco("3957678913239325876", -80, -4714470212211048449, -56, 4936427053693485568, 332)
+    -- CHECKPOINT
+    cpX = buscarEndereco("3306788352", -4, -4244196243783450624, 8, -4245194600342374400, -120)
+    cpY = buscarEndereco("-4310024008230764544", -4, 3306788352, 8, 3306555904, -120)
+    cpZ = buscarEndereco("5279853806924070912", -4, 4878524297495068672, -88, 7233187898168705024, 48)
+
+    if playerX and cpX then
+        gg.toast("✅ TP MAPA ATIVO")
+        return true
+    else
+        gg.alert("❌ ERRO: marque o mapa primeiro")
+        return false
+    end
+end
+
+function buscarEndereco(num, off1, val1, off2, val2, finalOff)
+    gg.clearResults()
+    gg.setRanges(gg.REGION_C_ALLOC | gg.REGION_C_BSS
+    )
+    gg.searchNumber(num, gg.TYPE_QWORD)
+    local r = gg.getResults(100)
+
+    for _, v in ipairs(r) do
+        local c1 = gg.getValues({{address = v.address + off1, flags = gg.TYPE_QWORD}})[1].value
+        local c2 = gg.getValues({{address = v.address + off2, flags = gg.TYPE_QWORD}})[1].value
+        if c1 == val1 and c2 == val2 then
+            return v.address + off1 + finalOff
+        end
+    end
+    return nil
+end
+
+-- ===============================
+-- TELEPORTE
+-- ===============================
+function TeleporteMapa()
+    local cp = gg.getValues({
+        {address = cpX, flags = gg.TYPE_FLOAT},
+        {address = cpY, flags = gg.TYPE_FLOAT},
+        {address = cpZ, flags = gg.TYPE_FLOAT}
+    })
+
+    gg.setValues({
+        {address = playerX, flags = gg.TYPE_FLOAT, value = cp[1].value},
+        {address = playerY, flags = gg.TYPE_FLOAT, value = cp[2].value},
+        {address = playerZ, flags = gg.TYPE_FLOAT, value = cp[3].value + 2.0}
+    })
+
+    gg.toast("📍 TELEPORTADO")
+end
+
+-- ===============================
+-- LOOP AUTOMÁTICO
+-- ===============================
+function LoopAutomatico()
+    if not buscarTudo() then return end
+
+    while true do
+        if gg.isVisible() then
+            gg.setVisible(false)
+            local o = gg.choice({"⛔ Desativar", "🔄 Recarregar"}, nil, "🗺️TP MAPA")
+            if o == 1 then break end
+            if o == 2 then buscarTudo() end
+        end
+
+        local now = gg.getValues({{address = cpX, flags = gg.TYPE_FLOAT}})[1].value
+        if now ~= lastCpX and now ~= 0 then
+            TeleporteMapa()
+            lastCpX = now
+        end
+        gg.sleep(400)
+    end
+end
+
+-- ===============================
+-- CHAMADA PELO MENU PRINCIPAL
+-- ===============================
+function menuTeleporteMapa()
+    gg.toast("🗺️ TP MAPA ATIVADO")
+    LoopAutomatico()
+end
+
+-- =========================
+-- MENU PRINCIPAL
+-- =========================
+function mainMenu()
+    MENU_ATUAL = "main"
+    while true do
+        local choice = gg.choice({
+            "👩🏿‍🦲 𝗠𝗲𝗻𝘂 𝗣𝗹𝗮𝘆𝗲𝗿𝘀",
+            "📦 𝗠𝗲𝗻𝘂 𝗔𝗿𝗺𝗮𝘀",
+            "🤖 𝗠𝗲𝗻𝘂 𝗕𝗼𝘁 𝗙𝗮𝗿𝗺",
+            "🚌 𝗠𝗲𝗻𝘂 𝗙𝗮𝗿𝗺 Ô𝗻𝗶𝗯𝘂𝘀 (beta)",
+            "🗺️ 𝗧𝗲𝗹𝗲𝗽𝗼𝗿𝘁𝗲",
+            "📍 𝗧𝗲𝗹𝗲𝗽𝗼𝗿𝘁𝗲 𝗠𝗮𝗽𝗮 (beta)",
+            "🎮 𝗠𝗲𝗻𝘂 𝗝𝗼𝗴𝗼",
+            "🚗 𝗠𝗲𝗻𝘂 𝗩𝗲𝗶𝗰𝘂𝗹𝗼",
+            "➖ 𝗠𝗶𝗻𝗶𝗺𝗶𝘇",
+            "❌ Sair"
+        }, nil, "👑 Created By Brandão Modz (GRÁTIS)")
+
+        if not choice then return end
+
+        if choice == 1 then
+            MENU_ATUAL = "players"
+            menuPlayers()
+        elseif choice == 2 then
+            MENU_ATUAL = "armas"
+            menuArmas()
+        elseif choice == 3 then
+            MENU_ATUAL = "bot"
+            menuBotFarm()
+        elseif choice == 4 then
+            MENU_ATUAL = "onibus"
+            menuFarmOnibus()
+        elseif choice == 5 then
+            MENU_ATUAL = "tp"
+            menuTeleportes()
+        elseif choice == 6 then
+            MENU_ATUAL = "tpmapa"
+            menuTeleporteMapa()
+        elseif choice == 7 then
+            MENU_ATUAL = "jogo"
+            menuJogo()
+        elseif choice == 8 then
+            MENU_ATUAL = "veiculo"
+            menuVeiculo()
+        elseif choice == 9 then
+            return
+        elseif choice == 10 then
+            os.exit()
+        end
+    end
+end
+
+
+
+
+
+-- =========================
+-- INICIALIZAÇÃO
+-- =========================
+function init()
+    gg.setVisible(false)
+    gg.searchNumber("7.5F;0.10000000149", gg.TYPE_FLOAT)
+    local res=gg.getResults(1)
+    if #res>0 then
+        BASE_ADDRESS=res[1].address-32
+        gg.toast("🚨 Iniciando Script!")
+        gg.clearResults()
+    else
+        gg.alert("❌ Erro inicie novamente!")
+        os.exit()
+    end
+    
+    -- Loop principal de visibilidade (mantido o original)
+    while true do
+        if gg.isVisible() then
+            gg.setVisible(false)
+            mainMenu()
+        end
+        gg.sleep(100)
+    end
+end
+
+init()
